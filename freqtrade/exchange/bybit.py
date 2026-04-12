@@ -29,12 +29,6 @@ class Bybit(Exchange):
         "ws_enabled": True,
         "trades_has_history": False,  # Endpoint doesn't support pagination
         "fetch_orders_limit_minutes": 7 * 1440,  # 7 days
-        "exchange_has_overrides": {
-            # Bybit spot does not support fetch_order
-            # Unless the account is unified.
-            # TODO: Can be removed once bybit fully forces all accounts to unified mode.
-            "fetchOrder": False,
-        },
         # Demo trading
         # https://learn.bybit.com/en/bybit-guide/how-to-use-bybit-demo-trading
         "supports_demo_trading": True,
@@ -52,9 +46,6 @@ class Bybit(Exchange):
             PriceType.LAST: "LastPrice",
             PriceType.MARK: "MarkPrice",
             PriceType.INDEX: "IndexPrice",
-        },
-        "exchange_has_overrides": {
-            "fetchOrder": True,
         },
         "has_delisting": True,
     }
