@@ -16,16 +16,27 @@ def expand_pairlist(
     :raises: ValueError if a wildcard is invalid (like '*/BTC' - which should be `.*/BTC`)
     """
     result = []
+    compiled_wildcards = []
+    for pair_wc in wildcardpl:
+        try:
+            compiled_wildcards.append(re.compile(pair_wc, re.IGNORECASE))
+        except re.error as err:
+            raise ValueError(f"Wildcard error in {pair_wc}, {err}")
+
+    # Combined regex for pre-filtering
+    try:
+        combined_re = re.compile('|'.join(f'(?:{wc})' for wc in wildcardpl), re.IGNORECASE)
+        matched_pairs = [pair for pair in available_pairs if re.fullmatch(combined_re, pair)]
+    except re.error:
+        # Fallback to original behavior if combined regex fails (e.g. too complex)
+        matched_pairs = available_pairs
+
     if keep_invalid:
-        for pair_wc in wildcardpl:
-            try:
-                comp = re.compile(pair_wc, re.IGNORECASE)
-                result_partial = [pair for pair in available_pairs if re.fullmatch(comp, pair)]
-                # Add all matching pairs.
-                # If there are no matching pairs (Pair not on exchange) keep it.
-                result += result_partial or [pair_wc]
-            except re.error as err:
-                raise ValueError(f"Wildcard error in {pair_wc}, {err}")
+        for pair_wc, comp in zip(wildcardpl, compiled_wildcards):
+            result_partial = [pair for pair in matched_pairs if re.fullmatch(comp, pair)]
+            # Add all matching pairs.
+            # If there are no matching pairs (Pair not on exchange) keep it.
+            result += result_partial or [pair_wc]
 
         # Remove wildcard pairs that didn't have a match.
         result = [
@@ -35,12 +46,8 @@ def expand_pairlist(
         ]
 
     else:
-        for pair_wc in wildcardpl:
-            try:
-                comp = re.compile(pair_wc, re.IGNORECASE)
-                result += [pair for pair in available_pairs if re.fullmatch(comp, pair)]
-            except re.error as err:
-                raise ValueError(f"Wildcard error in {pair_wc}, {err}")
+        for comp in compiled_wildcards:
+            result += [pair for pair in matched_pairs if re.fullmatch(comp, pair)]
     return result
 
 
