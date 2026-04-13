@@ -1,5 +1,6 @@
 # pragma pylint: disable=missing-docstring, C0103
 import logging
+from datetime import timezone
 from shutil import copyfile
 
 import numpy as np
@@ -16,8 +17,10 @@ from freqtrade.data.converter import (
     ohlcv_to_dataframe,
     order_book_to_dataframe,
     reduce_dataframe_footprint,
+    trades_convert_types,
     trades_df_remove_duplicates,
     trades_dict_to_list,
+    trades_list_to_df,
     trades_to_ohlcv,
     trim_dataframe,
 )
@@ -420,6 +423,55 @@ def test_trades_dict_to_list(fetch_trades_result):
         assert t[4] == fetch_trades_result[i]["price"]
         assert t[5] == fetch_trades_result[i]["amount"]
         assert t[6] == fetch_trades_result[i]["cost"]
+
+
+def test_trades_convert_types():
+    trades = pd.DataFrame(
+        {
+            "timestamp": [1565798399463, 1565798399629],
+            "id": ["126181329", "126181330"],
+            "type": [None, None],
+            "side": ["buy", "buy"],
+            "price": ["0.019627", "0.019627"],
+            "amount": ["0.04", "0.244"],
+            "cost": ["0.00078508", "0.004788988"],
+        }
+    )
+
+    # Check types before
+    assert trades["price"].dtype == object
+    assert trades["timestamp"].dtype == "int64"
+
+    res = trades_convert_types(trades)
+
+    assert res["timestamp"].dtype == "int64"
+    assert res["id"].dtype == object  # TRADES_DTYPES says "str", which is object in pandas
+    assert res["price"].dtype == "float64"
+    assert res["amount"].dtype == "float64"
+    assert res["cost"].dtype == "float64"
+    assert "date" in res.columns
+    assert res["date"].dt.tz == timezone.utc
+    assert res.iloc[0]["date"] == pd.Timestamp(1565798399463, unit="ms", tz=timezone.utc)
+
+
+def test_trades_list_to_df(trades_history):
+    res = trades_list_to_df(trades_history)
+    assert isinstance(res, pd.DataFrame)
+    assert len(res) == 6
+    assert res["price"].dtype == "float64"
+    assert "date" in res.columns
+    assert res["date"].dt.tz == timezone.utc
+
+    res2 = trades_list_to_df(trades_history, convert=False)
+    assert isinstance(res2, pd.DataFrame)
+    assert len(res2) == 6
+    assert res2["price"].dtype == object
+    assert "date" not in res2.columns
+
+    res3 = trades_list_to_df([])
+    assert isinstance(res3, pd.DataFrame)
+    assert len(res3) == 0
+    assert list(res3.columns) == ["timestamp", "id", "type", "side", "price", "amount", "cost"]
 
 
 def test_convert_trades_format(default_conf, testdatadir, tmp_path):
