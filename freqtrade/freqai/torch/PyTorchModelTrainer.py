@@ -210,7 +210,8 @@ class PyTorchModelTrainer(PyTorchTrainerInterface):
                 "model_state_dict": self.model.state_dict(),
                 "optimizer_state_dict": self.optimizer.state_dict(),
                 "model_meta_data": self.model_meta_data,
-                "pytrainer": self,
+                "best_val_loss": self.best_val_loss,
+                "patience_counter": self.patience_counter,
             },
             path,
         )
@@ -225,6 +226,8 @@ class PyTorchModelTrainer(PyTorchTrainerInterface):
         self.model.load_state_dict(checkpoint["model_state_dict"])
         self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         self.model_meta_data = checkpoint["model_meta_data"]
+        self.best_val_loss = checkpoint.get("best_val_loss", float("inf"))
+        self.patience_counter = checkpoint.get("patience_counter", 0)
         return self
 
 
