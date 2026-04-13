@@ -83,8 +83,10 @@ class PyTorchTransformerRegressor(BasePyTorchRegressor):
         optimizer = torch.optim.AdamW(model.parameters(), lr=self.learning_rate)
         criterion = torch.nn.MSELoss()
         # check if continual_learning is activated, and retrieve the model to continue training
-        trainer = self.get_init_model(dk.pair)
-        if trainer is None:
+        init_model = self.get_init_model(dk.pair)
+        if isinstance(init_model, dict):
+            trainer = self.load_model_from_checkpoint(init_model, dk)
+        elif init_model is None:
             trainer = PyTorchTransformerTrainer(
                 model=model,
                 optimizer=optimizer,
@@ -95,7 +97,38 @@ class PyTorchTransformerRegressor(BasePyTorchRegressor):
                 tb_logger=self.tb_logger,
                 **self.trainer_kwargs,
             )
+        else:
+            trainer = init_model
+
         trainer.fit(data_dictionary, self.splits)
+        return trainer
+
+    def load_model_from_checkpoint(self, checkpoint: dict[str, Any], dk: FreqaiDataKitchen) -> Any:
+        """
+        re-instantiate the model and trainer from a checkpoint dictionary
+        """
+        n_features = dk.data["training_features_list"]
+        n_labels = dk.data["label_list"]
+        model = PyTorchTransformerModel(
+            input_dim=len(n_features),
+            output_dim=len(n_labels),
+            time_window=self.window_size,
+            **self.model_kwargs,
+        )
+        model.to(self.device)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=self.learning_rate)
+        criterion = torch.nn.MSELoss()
+        trainer = PyTorchTransformerTrainer(
+            model=model,
+            optimizer=optimizer,
+            criterion=criterion,
+            device=self.device,
+            data_convertor=self.data_convertor,
+            window_size=self.window_size,
+            tb_logger=self.tb_logger,
+            **self.trainer_kwargs,
+        )
+        trainer.load_from_checkpoint(checkpoint)
         return trainer
 
     def predict(
@@ -122,6 +155,10 @@ class PyTorchTransformerRegressor(BasePyTorchRegressor):
         x = self.data_convertor.convert_x(
             dk.data_dictionary["prediction_features"], device=self.device
         )
+
+        if isinstance(self.model, dict):
+            self.model = self.load_model_from_checkpoint(self.model, dk)
+
         # if user is asking for multiple predictions, slide the window
         # along the tensor
         x = x.unsqueeze(0)

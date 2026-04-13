@@ -74,8 +74,10 @@ class PyTorchMLPClassifier(BasePyTorchClassifier):
         optimizer = torch.optim.AdamW(model.parameters(), lr=self.learning_rate)
         criterion = torch.nn.CrossEntropyLoss()
         # check if continual_learning is activated, and retrieve the model to continue training
-        trainer = self.get_init_model(dk.pair)
-        if trainer is None:
+        init_model = self.get_init_model(dk.pair)
+        if isinstance(init_model, dict):
+            trainer = self.load_model_from_checkpoint(init_model, dk)
+        elif init_model is None:
             trainer = PyTorchModelTrainer(
                 model=model,
                 optimizer=optimizer,
@@ -86,5 +88,35 @@ class PyTorchMLPClassifier(BasePyTorchClassifier):
                 tb_logger=self.tb_logger,
                 **self.trainer_kwargs,
             )
+        else:
+            trainer = init_model
+
         trainer.fit(data_dictionary, self.splits)
+        return trainer
+
+    def load_model_from_checkpoint(self, checkpoint: dict[str, Any], dk: FreqaiDataKitchen) -> Any:
+        """
+        re-instantiate the model and trainer from a checkpoint dictionary
+        """
+        class_names = checkpoint["model_meta_data"]["class_names"]
+        self.init_class_names_to_index_mapping(class_names)
+
+        n_features = dk.data["training_features_list"]
+        model = PyTorchMLPModel(
+            input_dim=len(n_features), output_dim=len(class_names), **self.model_kwargs
+        )
+        model.to(self.device)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=self.learning_rate)
+        criterion = torch.nn.CrossEntropyLoss()
+        trainer = PyTorchModelTrainer(
+            model=model,
+            optimizer=optimizer,
+            criterion=criterion,
+            model_meta_data=checkpoint["model_meta_data"],
+            device=self.device,
+            data_convertor=self.data_convertor,
+            tb_logger=self.tb_logger,
+            **self.trainer_kwargs,
+        )
+        trainer.load_from_checkpoint(checkpoint)
         return trainer

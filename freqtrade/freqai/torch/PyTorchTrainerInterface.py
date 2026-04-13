@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import torch
@@ -31,13 +32,29 @@ class PyTorchTrainerInterface(ABC):
           user needs to store. e.g class_names for classification models.
         """
 
-    def load(self, path: Path) -> nn.Module:
+    def load(self, path: Path) -> Any:
         """
         :param path: path to zip file.
         :returns: pytorch model.
         """
-        checkpoint = torch.load(path)
+        checkpoint = self.load_model(path)
         return self.load_from_checkpoint(checkpoint)
+
+    def load_model(self, path: Path) -> Any:
+        """
+        Load a checkpoint and return the state dicts
+        """
+        checkpoint = torch.load(path, weights_only=True)
+        return checkpoint
+
+    def load_model_and_model_meta_data(
+        self, path: Path
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """
+        Load a checkpoint and return the model state dict and model meta data
+        """
+        checkpoint = self.load_model(path)
+        return checkpoint["model_state_dict"], checkpoint["model_meta_data"]
 
     @abstractmethod
     def load_from_checkpoint(self, checkpoint: dict) -> nn.Module:

@@ -79,6 +79,10 @@ class BasePyTorchClassifier(BasePyTorchModel):
         x = self.data_convertor.convert_x(
             dk.data_dictionary["prediction_features"], device=self.device
         )
+
+        if isinstance(self.model, dict):
+            self.model = self.load_model_from_checkpoint(self.model, dk)
+
         self.model.model.eval()
         logits = self.model.model(x)
         probs = F.softmax(logits, dim=-1)

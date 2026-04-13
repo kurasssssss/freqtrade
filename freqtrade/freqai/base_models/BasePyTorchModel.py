@@ -37,3 +37,12 @@ class BasePyTorchModel(IFreqaiModel, ABC):
         to pytorch tensors.
         """
         raise NotImplementedError("Abstract property")
+
+    @abstractmethod
+    def load_model_from_checkpoint(self, checkpoint: dict[str, Any], dk: FreqaiDataKitchen) -> Any:
+        """
+        re-instantiate the model and trainer from a checkpoint dictionary
+        :param checkpoint: dict = checkpoint dictionary
+        :param dk: FreqaiDataKitchen = datakitchen object
+        """
+        raise NotImplementedError("Abstract method")
