@@ -786,7 +786,53 @@ def test_process_informative_pairs_added(default_conf_usdt, ticker_usdt, mocker)
     ][0]
 
 
-@pytest.mark.parametrize(
+def _get_execute_entry_bot(
+    mocker,
+    default_conf_usdt,
+    fee,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    open_order,
+):
+    default_conf_usdt["trading_mode"] = trading_mode
+    default_conf_usdt["liquidation_buffer"] = liq_buffer
+    leverage = 1.0 if trading_mode == "spot" else 5.0
+    default_conf_usdt["exchange"]["name"] = exchange_name
+    if margin_mode:
+        default_conf_usdt["margin_mode"] = margin_mode
+    mocker.patch("freqtrade.exchange.gate.Gate.validate_ordertypes")
+    patch_RPCManager(mocker)
+    patch_exchange(mocker, exchange=exchange_name)
+    freqtrade = FreqtradeBot(default_conf_usdt)
+    freqtrade.strategy.leverage = MagicMock(return_value=leverage)
+
+    bid = 0.11
+    enter_rate_mock = MagicMock(return_value=bid)
+    enter_mm = MagicMock(return_value=open_order)
+    mocker.patch.multiple(
+        EXMS,
+        get_rate=enter_rate_mock,
+        fetch_ticker=MagicMock(return_value={"bid": 1.9, "ask": 2.2, "last": 1.9}),
+        create_order=enter_mm,
+        get_min_pair_stake_amount=MagicMock(return_value=1),
+        get_max_pair_stake_amount=MagicMock(return_value=500000),
+        get_fee=fee,
+        get_funding_fees=MagicMock(return_value=0),
+        name=exchange_name,
+        get_maintenance_ratio_and_amt=MagicMock(return_value=(0.01, 0.01)),
+        get_max_leverage=MagicMock(return_value=10),
+    )
+    mocker.patch.multiple(
+        "freqtrade.exchange.okx.Okx",
+        get_max_pair_stake_amount=MagicMock(return_value=500000),
+    )
+    return freqtrade, enter_rate_mock, enter_mm, bid, leverage
+
+
+EXECUTE_ENTRY_PARAMETRIZATION = (
     "is_short,trading_mode,exchange_name,margin_mode,liq_buffer,liq_price",
     [
         (False, "spot", "binance", None, 0.0, None),
@@ -809,11 +855,13 @@ def test_process_informative_pairs_added(default_conf_usdt, ticker_usdt, mocker)
         (False, "futures", "bybit", "isolated", 0.0, 8.1),
     ],
 )
-def test_execute_entry(
+
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_confirmation(
     mocker,
     default_conf_usdt,
     fee,
-    limit_order,
     limit_order_open,
     is_short,
     trading_mode,
@@ -822,82 +870,67 @@ def test_execute_entry(
     liq_buffer,
     liq_price,
 ) -> None:
-    """
-    exchange_name = binance, is_short = true
-        leverage = 5
-        position = 0.2 * 5
-        ((wb + cum_b) - (side_1 * position * ep1)) / ((position * mmr_b) - (side_1 * position))
-        ((2 + 0.01) - ((-1) * 1 * 10)) / ((1 * 0.01) - ((-1) * 1)) = 11.89108910891089
-
-    exchange_name = binance, is_short = false
-        ((wb + cum_b) - (side_1 * position * ep1)) / ((position * mmr_b) - (side_1 * position))
-        ((2 + 0.01) - (1 * 1 * 10)) / ((1 * 0.01) - (1 * 1)) = 8.070707070707071
-
-    exchange_name = gate/okx, is_short = true
-        (open_rate + (wallet_balance / position)) / (1 + (mm_ratio + taker_fee_rate))
-        (10 + (2 / 1)) / (1 + (0.01 + 0.0006)) = 11.87413417771621
-
-    exchange_name = gate/okx, is_short = false
-        (open_rate - (wallet_balance / position)) / (1 - (mm_ratio + taker_fee_rate))
-        (10 - (2 / 1)) / (1 - (0.01 + 0.0006)) = 8.085708510208207
-    """
-    # TODO: Split this test into multiple tests to improve readability
-    open_order = limit_order_open[entry_side(is_short)]
-    order = limit_order[entry_side(is_short)]
-    default_conf_usdt["trading_mode"] = trading_mode
-    default_conf_usdt["liquidation_buffer"] = liq_buffer
-    leverage = 1.0 if trading_mode == "spot" else 5.0
-    default_conf_usdt["exchange"]["name"] = exchange_name
-    if margin_mode:
-        default_conf_usdt["margin_mode"] = margin_mode
-    mocker.patch("freqtrade.exchange.gate.Gate.validate_ordertypes")
-    patch_RPCManager(mocker)
-    patch_exchange(mocker, exchange=exchange_name)
-    freqtrade = FreqtradeBot(default_conf_usdt)
-    freqtrade.strategy.confirm_trade_entry = MagicMock(return_value=False)
-    freqtrade.strategy.leverage = MagicMock(return_value=leverage)
-    stake_amount = 2
-    bid = 0.11
-    enter_rate_mock = MagicMock(return_value=bid)
-    enter_mm = MagicMock(return_value=open_order)
-    mocker.patch.multiple(
-        EXMS,
-        get_rate=enter_rate_mock,
-        fetch_ticker=MagicMock(return_value={"bid": 1.9, "ask": 2.2, "last": 1.9}),
-        create_order=enter_mm,
-        get_min_pair_stake_amount=MagicMock(return_value=1),
-        get_max_pair_stake_amount=MagicMock(return_value=500000),
-        get_fee=fee,
-        get_funding_fees=MagicMock(return_value=0),
-        name=exchange_name,
-        get_maintenance_ratio_and_amt=MagicMock(return_value=(0.01, 0.01)),
-        get_max_leverage=MagicMock(return_value=10),
-    )
-    mocker.patch.multiple(
-        "freqtrade.exchange.okx.Okx",
-        get_max_pair_stake_amount=MagicMock(return_value=500000),
-    )
     pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, enter_rate_mock, enter_mm, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
 
+    freqtrade.strategy.confirm_trade_entry = MagicMock(return_value=False)
     assert not freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
     assert enter_rate_mock.call_count == 1
     assert enter_mm.call_count == 0
     assert freqtrade.strategy.confirm_trade_entry.call_count == 1
-    enter_rate_mock.reset_mock()
+
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_success(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, enter_rate_mock, enter_mm, bid, leverage = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
 
     open_order["id"] = "22"
     freqtrade.strategy.confirm_trade_entry = MagicMock(return_value=True)
     assert freqtrade.execute_entry(pair, stake_amount)
-    assert enter_rate_mock.call_count == 2
+    assert enter_rate_mock.call_count == 1
     assert enter_mm.call_count == 1
     call_args = enter_mm.call_args_list[0][1]
     assert call_args["pair"] == pair
     assert call_args["rate"] == bid
     assert pytest.approx(call_args["amount"]) == round(stake_amount / bid * leverage, 8)
-    enter_rate_mock.reset_mock()
 
     # Should create an open trade with an open order id
-    # As the order is not fulfilled yet
     trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert trade
@@ -905,7 +938,7 @@ def test_execute_entry(
     assert trade.has_open_orders
     assert "22" in trade.open_orders_ids
 
-    # Test calling with price
+    # Test calling with fixed price
     open_order["id"] = "33"
     fix_price = 0.06
     assert freqtrade.execute_entry(pair, stake_amount, fix_price, is_short=is_short)
@@ -918,7 +951,37 @@ def test_execute_entry(
     assert call_args["rate"] == fix_price
     assert pytest.approx(call_args["amount"]) == round(stake_amount / fix_price * leverage, 8)
 
-    # In case of closed order
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_closed_order(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, leverage = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
     order["status"] = "closed"
     order["average"] = 10
     order["cost"] = 300
@@ -926,7 +989,7 @@ def test_execute_entry(
 
     mocker.patch(f"{EXMS}.create_order", MagicMock(return_value=order))
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[2]
+    trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert trade
     assert not trade.has_open_orders
@@ -934,7 +997,37 @@ def test_execute_entry(
     assert trade.stake_amount == round(order["average"] * order["filled"] / leverage, 8)
     assert pytest.approx(trade.liquidation_price) == liq_price
 
-    # In case of rejected or expired order and partially filled
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_partial_fill(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, leverage = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
     order["status"] = "expired"
     order["amount"] = 30.0
     order["filled"] = 20.0
@@ -944,20 +1037,50 @@ def test_execute_entry(
     order["id"] = "555"
     mocker.patch(f"{EXMS}.create_order", MagicMock(return_value=order))
     assert freqtrade.execute_entry(pair, stake_amount)
-    trade = Trade.session.scalars(select(Trade)).all()[3]
+    trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert trade
     assert not trade.has_open_orders
     assert trade.open_rate == 0.5
     assert trade.stake_amount == round(order["average"] * order["filled"] / leverage, 8)
 
-    # Test with custom stake
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_custom_stake(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
     order["status"] = "open"
     order["id"] = "556"
 
     freqtrade.strategy.custom_stake_amount = lambda **kwargs: 150.0
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[4]
+    trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert trade
     assert pytest.approx(trade.stake_amount) == 150
@@ -966,12 +1089,42 @@ def test_execute_entry(
     order["id"] = "557"
     freqtrade.strategy.custom_stake_amount = lambda **kwargs: 20 / 0
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[5]
+    trade = Trade.session.scalars(select(Trade)).all()[1]
     trade.is_short = is_short
     assert trade
     assert pytest.approx(trade.stake_amount) == 2.0
 
-    # In case of the order is rejected and not filled at all
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_rejected(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, leverage = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
     order["status"] = "rejected"
     order["amount"] = 30.0 * leverage
     order["filled"] = 0.0
@@ -983,76 +1136,179 @@ def test_execute_entry(
     assert not freqtrade.execute_entry(pair, stake_amount)
     assert freqtrade.strategy.leverage.call_count == 0 if trading_mode == "spot" else 2
 
-    # Fail to get price...
-    mocker.patch(f"{EXMS}.get_rate", MagicMock(return_value=0.0))
 
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_pricing_error(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    mocker.patch(f"{EXMS}.get_rate", MagicMock(return_value=0.0))
     with pytest.raises(PricingError, match=r"Could not determine entry price\."):
         freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
 
-    # In case of custom entry price
+
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_custom_pricing(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    stake_amount = 2
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
+
+    # 1. Custom entry price
     mocker.patch(f"{EXMS}.get_rate", return_value=0.50)
     order["status"] = "open"
     order["id"] = "5566"
     freqtrade.strategy.custom_entry_price = lambda **kwargs: 0.508
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[6]
+    trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert trade
     assert trade.open_rate_requested == 0.508
 
-    # In case of custom entry price set to None
-
+    # 2. Custom entry price set to None
     order["status"] = "open"
     order["id"] = "5567"
     freqtrade.strategy.custom_entry_price = lambda **kwargs: None
-
-    mocker.patch.multiple(
-        EXMS,
-        get_rate=MagicMock(return_value=10),
-    )
-
+    mocker.patch.multiple(EXMS, get_rate=MagicMock(return_value=10))
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[7]
+    trade = Trade.session.scalars(select(Trade)).all()[1]
     trade.is_short = is_short
     assert trade
     assert trade.open_rate_requested == 10
 
-    # In case of custom entry price not float type
+    # 3. Custom entry price not float type
     order["status"] = "open"
     order["id"] = "5568"
     freqtrade.strategy.custom_entry_price = lambda **kwargs: "string price"
     assert freqtrade.execute_entry(pair, stake_amount, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[8]
-    # Trade(id=9, pair=ETH/USDT, amount=0.20000000, is_short=False,
-    #   leverage=1.0, open_rate=10.00000000, open_since=...)
-    # Trade(id=9, pair=ETH/USDT, amount=0.60000000, is_short=True,
-    #   leverage=3.0, open_rate=10.00000000, open_since=...)
+    trade = Trade.session.scalars(select(Trade)).all()[2]
     trade.is_short = is_short
     assert trade
     assert trade.open_rate_requested == 10
 
-    # In case of too high stake amount
 
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_stake_capping(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
     order["status"] = "open"
     order["id"] = "55672"
 
-    mocker.patch.multiple(
-        EXMS,
-        get_max_pair_stake_amount=MagicMock(return_value=500),
-    )
+    mocker.patch.multiple(EXMS, get_max_pair_stake_amount=MagicMock(return_value=500))
     freqtrade.exchange.get_max_pair_stake_amount = MagicMock(return_value=500)
 
     assert freqtrade.execute_entry(pair, 2000, is_short=is_short)
-    trade = Trade.session.scalars(select(Trade)).all()[9]
+    trade = Trade.session.scalars(select(Trade)).first()
     trade.is_short = is_short
     assert pytest.approx(trade.stake_amount) == 500
 
-    order["id"] = "55673"
 
+@pytest.mark.parametrize(*EXECUTE_ENTRY_PARAMETRIZATION)
+def test_execute_entry_leverage_override(
+    mocker,
+    default_conf_usdt,
+    fee,
+    limit_order,
+    limit_order_open,
+    is_short,
+    trading_mode,
+    exchange_name,
+    margin_mode,
+    liq_buffer,
+    liq_price,
+) -> None:
+    pair = "ETH/USDT"
+    open_order = limit_order_open[entry_side(is_short)]
+    freqtrade, _, _, _, _ = _get_execute_entry_bot(
+        mocker,
+        default_conf_usdt,
+        fee,
+        is_short,
+        trading_mode,
+        exchange_name,
+        margin_mode,
+        liq_buffer,
+        open_order,
+    )
+
+    order = limit_order[entry_side(is_short)]
+    order["id"] = "55673"
     freqtrade.strategy.leverage.reset_mock()
     assert freqtrade.execute_entry(pair, 200, leverage_=3)
     assert freqtrade.strategy.leverage.call_count == 0
-    trade = Trade.session.scalars(select(Trade)).all()[10]
+    trade = Trade.session.scalars(select(Trade)).first()
     assert trade.leverage == 1 if trading_mode == "spot" else 3
 
 
