@@ -271,8 +271,8 @@ class ApiServer(RPCHandler):
             CORSMiddleware,
             allow_origins=config["api_server"].get("CORS_origins", []),
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+            allow_headers=["Content-Type", "Authorization", "Accept", "Origin"],
         )
 
         app.add_exception_handler(RPCException, self.handle_rpc_exception)
