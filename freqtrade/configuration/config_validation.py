@@ -93,6 +93,7 @@ def validate_config_consistency(conf: dict[str, Any], *, preliminary: bool = Fal
     validate_migrated_strategy_settings(conf)
     _validate_orderflow(conf)
     _validate_demo_trading(conf)
+    _validate_api_server(conf)
 
     # validate configuration before returning
     logger.info("Validating configuration ...")
@@ -417,6 +418,30 @@ def _validate_orderflow(conf: dict[str, Any]) -> None:
 def _validate_demo_trading(conf: dict[str, Any]) -> None:
     if conf.get("exchange", {}).get("demo_trading", False) and conf.get("dry_run", False):
         raise ConfigurationError("Demo trading cannot be used together with dry_run.")
+
+
+def _validate_api_server(conf: dict[str, Any]) -> None:
+    """
+    Validate API server configuration.
+    :raise: ConfigurationError if config validation failed
+    """
+    api_config = conf.get("api_server", {})
+    if api_config.get("enabled", False):
+        if api_config.get("jwt_secret_key", "super-secret") in (
+            "super-secret",
+            "somethingrandom",
+            "somethingRandomSomethingRandom123",
+        ):
+            raise ConfigurationError(
+                "Insecure `jwt_secret_key` detected. "
+                "Please change it to a random string in your configuration."
+            )
+
+        if "*" in api_config.get("CORS_origins", []):
+            raise ConfigurationError(
+                "CORS_origins cannot contain '*' when the API server is enabled. "
+                "Please specify a list of allowed origins."
+            )
 
 
 def _strategy_settings(conf: dict[str, Any]) -> None:
